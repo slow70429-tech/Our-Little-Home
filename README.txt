@@ -1,24 +1,26 @@
-Our Little Home 我們的小日子 — V2.5（商品中文化）
+Our Little Home 我們的小日子 — V2.6（介面與字體升級）
 ==============================================
-更新前：在 V2.4 設定中按立即同步，並匯出備份。請勿清除手機瀏覽器資料。
-V2.5 沿用原本雲端網址、HOME_SECRET、SHEET_ID、本機資料鍵與 HomeData／HomeInventory。
+更新前：在舊版設定中按立即同步，並匯出備份。請勿清除手機瀏覽器資料。
+V2.6 沿用原本雲端網址、HOME_SECRET、SHEET_ID、本機資料鍵與 HomeData／HomeInventory。
 已經成功部署 V2.4 的使用者不需重新部署 Apps Script；Code.gs 完全相同，僅附供備存。
-沒有使用外部翻譯服務，透過 Open Food Facts 中文欄位與內建常見詞彙進行中文化，未知詞不亂翻。
+V2.6 採用本機內嵌粉圓字體 Huninn、深森林綠與暖金色主按鈕，加強文字、日期提醒、卡片與導覽的對比，保留深色模式。
+粉圓字體約 2.1 MB，無須安裝字型，首次載入後由 PWA 快取。授權請見 vendor/fonts/Huninn-OFL.txt。
+保留 V2.5 商品中文化功能，沒有使用外部翻譯服務，透過 Open Food Facts 中文欄位與內建常見詞彙進行中文化，未知詞不亂翻。
 商品原文及中文名同步儲存，原有商品需自行確認中文建議；沒有自動批次改名。
 新增飲料分類、減少掃描後表單欄位、數量加減、窄螢幕日期欄調整。
 
 一、更新 GitHub（僅前端）
 1. 解壓縮新版 ZIP。
-2. 將 index.html、stock.js、sw.js 覆蓋 Our-Little-Home repo 根目錄。亦可將整份新版內容複製到原目錄，保留 vendor 資料夾。
-3. GitHub Desktop Commit：Update V2.5 → Push origin。
+2. 將解壓縮後所有檔案及 vendor 資料夾複製到 Our-Little-Home repo 根目錄，選擇覆蓋。務必包含新增 theme.css 與 vendor/fonts 資料夾。
+3. GitHub Desktop Commit：Update V2.6 → Push origin。
 4. https://slow70429-tech.github.io/Our-Little-Home/
-   重新整理並確認首頁 V2.5。手機 PWA 如仍是舊版，完全關閉再開啟；勿清除網站資料。
+   重新整理並確認首頁 V2.6。手機 PWA 如仍是舊版，完全關閉再開啟；勿清除網站資料。
 5. 設定按立即同步，確認家事及庫存兩項狀態皆「已同步」。
 6. 掃描 4710088423337（麥香奶茶）測試：預期麥香奶茶、統一、飲料。
 
 二、使用限制
 中文化是詞彙對照及分類建議，並非任意語言完整翻譯。若無資料或不完全辨識，請核對商品包裝後手動調整。
-已測試 320px 瀏覽器畫面及模擬商品查詢，實際 iPhone Safari 待測試。
+已測試 Chromium 桌面、手機尺寸、320px 日期欄、深淺色模式、各頁籤及本機庫存操作；實際 iPhone Safari 與正式雲端待測試。
 原 V2.4 相機、OCR、雲端同步機制未變更；原版本的容量限制仍存在。
 
 三、庫存使用
