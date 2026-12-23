@@ -1,4 +1,4 @@
-const CACHE='our-little-home-v2.4';
+const CACHE='our-little-home-v2.5';
 const ASSETS=['./','./index.html','./manifest.json','./icon.svg','./stock.js','./vendor/zxing-browser.min.js','./vendor/tesseract.min.js'];
 self.addEventListener('install',e=>e.waitUntil(caches.open(CACHE).then(c=>c.addAll(ASSETS.map(a=>new Request(a,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k.startsWith('our-little-home-')&&k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim())));
