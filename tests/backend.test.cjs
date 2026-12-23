@@ -27,6 +27,10 @@ const inventory={products:[product],units:[unit]};
 book.insertSheet('HomeData').appendRow([5,JSON.stringify(home)]);
 book.insertSheet('HomeInventory').appendRow([8,'#'+JSON.stringify(inventory)]);
 assert.equal(call('homeRead',[],'bad').ok,false);assert.equal(sheets.size,2);
+ctx.LanguageApp={translate:(text,from,to)=>{assert.equal(to,'zh-TW');return '中文:'+text}};
+const translate=(secret)=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({action:'translateProduct',name:'Milk',brand:'AGV',secret})}}));
+assert.equal(translate('bad').ok,false);assert.deepEqual(translate('test-secret-123456'),{ok:true,name:'中文:Milk',brand:'中文:AGV'});assert.equal(sheets.size,2);
+
 let h=call('homeRead');assert.deepEqual(h.data,home);assert.equal(h.rev,5);
 let i=call('inventoryRead');assert.deepEqual(i.data,inventory);assert.equal(i.rev,8);
 assert.equal(call('write').ok,false);assert.equal(book.getSheetByName('HomeData').getRange('B1').getValue(),JSON.stringify(home));

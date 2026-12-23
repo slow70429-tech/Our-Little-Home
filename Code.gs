@@ -17,6 +17,13 @@ function doPost(e){
  try{
    const q=JSON.parse(e.postData.contents),props=PropertiesService.getScriptProperties(),secret=props.getProperty('HOME_SECRET');
    if(!secret||secret.length<16||q.secret!==secret)return out({ok:false,error:'密鑰錯誤'});
+   // Translation is authenticated, read-only, and does not open or modify any spreadsheet.
+   if(q.action==='translateProduct'){
+     const name=typeof q.name==='string'?q.name.trim().slice(0,100):'';
+     const brand=typeof q.brand==='string'?q.brand.trim().slice(0,80):'';
+     const translate=t=>t?LanguageApp.translate(t,'','zh-TW'):'';
+     return out({ok:true,name:translate(name),brand:translate(brand)});
+   }
    const m=/^(home|inventory)(Read|Apply)$/.exec(q.action||'');
    // Prevent old app clients from writing to the old snapshot after migration.
    if(!m)return out({ok:false,error:'請更新家庭小幫手 V3.0；舊版資料未變更'});
