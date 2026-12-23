@@ -1,4 +1,4 @@
-/* Our Little Home V2.5 — independent pantry storage and sync. */
+/* Our Little Home V3.0 — independent pantry storage and sync. */
 const STOCK_KEY='our-little-home-inventory-v24';
 const stockEmpty=()=>({products:[],units:[]});
 let stock={data:stockEmpty(),base:stockEmpty(),rev:0,seq:0,dirty:false,url:'',last:''};
@@ -62,7 +62,7 @@ const isBarcode=v=>/^\d{8,14}$/.test(v);
 const stockById=id=>stock.data.products.find(p=>p.id===id);
 const stockUnits=id=>stock.data.units.filter(u=>u.product===id);
 const stockOrder=(a,b)=>(a.expiry||'9999-99-99').localeCompare(b.expiry||'9999-99-99')||a.bought.localeCompare(b.bought)||a.id.localeCompare(b.id);
-const stockEqual=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+const stockEqual=(a,b)=>same(a,b);
 function validStock(d){return !!d&&['products','units'].every(k=>Array.isArray(d[k])&&new Set(d[k].map(x=>x.id)).size===d[k].length&&d[k].every(x=>x&&typeof x.id==='string'&&/^[\w.-]+$/.test(x.id)))&&d.products.every(p=>typeof p.name==='string'&&p.name.trim()&&typeof p.cat==='string'&&typeof p.barcode==='string'&&typeof p.brand==='string')&&d.units.every(u=>d.products.some(p=>p.id===u.product)&&typeof u.bought==='string'&&typeof u.expiry==='string'&&typeof u.opened==='string')}
 function stockPersist(){localStorage.setItem(STOCK_KEY,JSON.stringify(stock))}
 function stockSave(){stock.seq++;stock.dirty=true;stockState='等待同步';stockPersist();clearTimeout(stockTimer);stockTimer=setTimeout(()=>syncStock(true),800)}
@@ -76,24 +76,25 @@ async function syncStock(quiet=false){
  if(!navigator.onLine){stockState='離線，等待同步';stockRefresh();return}
  stockBusy=true;stockState='同步中';let seq=stock.seq,retry=false;const url=cfg.url;
  try{
-   let remote;try{remote=await api('stockRead',{})}catch(e){if(e.message.includes('版本衝突'))throw Error('請先部署 V2.4 Apps Script 庫存後端');throw e}
-   if(remote.stockApi!==1)throw Error('請更新 Apps Script 庫存後端');
+   let remote;try{remote=await api('inventoryRead',{})}catch(e){if(e.message.includes('版本衝突'))throw Error('請先部署 V3.0 Apps Script 庫存後端');throw e}
+   if(remote.rowApi!==3)throw Error('請先部署 V3.0 Apps Script 庫存後端');
    if(cfg.url!==url)return;
    if(!Number.isSafeInteger(remote.rev)||remote.rev<0||remote.data!==null&&!validStock(remote.data))throw Error('雲端庫存格式異常，未覆蓋資料');
    if(stock.seq!==seq){retry=true;return}
    if(!remote.data&&stock.rev>0)throw Error('雲端庫存不存在，已保留本機資料');
-   let local=clone(stock.data),next=remote.data?(stock.dirty?stockMerge(stock.base,local,remote.data):remote.data):local;
+   let local=clone(stock.data),next=remote.data?((stock.dirty||!stockEqual(stock.base,local))?stockMerge(stock.base,local,remote.data):remote.data):local;
    if((remote.data&&!stockEqual(next,remote.data))||(!remote.data&&(next.products.length||next.units.length))){
-     let result=await api('stockWrite',{rev:remote.rev,data:next});
-     if(result.stockApi!==1||!Number.isSafeInteger(result.rev))throw Error('庫存寫入回應異常');
+     let result=await api('inventoryApply',{ops:rowOperations(['products','units'],remote.data,next)});
+     if(result.rowApi!==3||!Number.isSafeInteger(result.rev)||result.rev<remote.rev||!validStock(result.data))throw Error('庫存寫入回應異常');
+     next=result.data;
      if(stock.seq!==seq){let merged=stockMerge(local,stock.data,next);stock.data=merged;stock.base=clone(next);stock.rev=result.rev;stock.url=url;stock.dirty=!stockEqual(merged,next);retry=stock.dirty}
      else {stock.data=clone(next);stock.base=clone(next);stock.rev=result.rev;stock.dirty=false;stock.url=url}
    }else {stock.data=clone(next);stock.base=clone(next);stock.rev=remote.rev;stock.dirty=false;stock.url=url}
    stock.last=new Date().toLocaleString('zh-TW');stockState=stock.dirty?'等待同步':'已同步';
- }catch(e){stockState=e.message.includes('版本衝突')?'雲端版本更新，稍後重試':e.message.includes('伺服器錯誤')?'庫存後端異常，請確認已部署 V2.4':e.message||'庫存同步失敗'}
+ }catch(e){if(e.message.includes('版本衝突'))retry=true;stockState=e.message.includes('版本衝突')?'雲端版本更新，稍後重試':e.message.includes('伺服器錯誤')?'庫存後端異常，請確認已部署 V3.0':e.message||'庫存同步失敗'}
  finally {stockBusy=false;stockPersist();stockRefresh();if(retry){clearTimeout(stockTimer);stockTimer=setTimeout(()=>syncStock(true),800)}}
 }
-function stockInit(){stockState=stock.dirty?'等待同步':cfg.url&&cfg.secret?'尚未同步':'本機模式';document.addEventListener('visibilitychange',()=>{if(document.hidden){if(scanStream||scanControls)stopScan();}else if(cfg.url&&cfg.secret)syncStock(true)});window.addEventListener('online',()=>syncStock(true));window.addEventListener('pagehide',stopScan);$('modal').addEventListener('close',()=>{if(!$('modal').open){stopScan();ocrSession++;}});setInterval(()=>{if(!document.hidden&&!$('modal').open&&cfg.url&&cfg.secret)syncStock(true)},120000);if(cfg.url&&cfg.secret)syncStock(true)}
+function stockInit(){stockState=stock.dirty?'等待同步':cfg.url&&cfg.secret?'尚未同步':'本機模式';document.addEventListener('visibilitychange',()=>{if(document.hidden){if(scanStream||scanControls)stopScan();}else if(cfg.url&&cfg.secret)syncStock(true)});window.addEventListener('online',()=>syncStock(true));window.addEventListener('pagehide',stopScan);$('modal').addEventListener('close',()=>{if(!$('modal').open){stopScan();ocrSession++;}});setInterval(()=>{if(!document.hidden&&!$('modal').open&&cfg.url&&cfg.secret)syncStock(true)},30000);if(cfg.url&&cfg.secret)syncStock(true)}
 function syncAll(){syncNow();syncStock()}
 function stockSetFilter(v){stockFilter=v;render()}
 function stockSetCat(v){stockCat=v;render()}

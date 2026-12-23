@@ -1,54 +1,140 @@
-// 綁定至家庭專用 Google 試算表。設定指令碼屬性 HOME_SECRET、SHEET_ID。
-function doPost(e) {
-  const out = x => ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON);
-  let lock;
-  try {
-    const q = JSON.parse(e.postData.contents), props = PropertiesService.getScriptProperties();
-    const secret = props.getProperty('HOME_SECRET');
-    if (!secret || secret.length < 16 || q.secret !== secret) return out({ok:false,error:'密鑰錯誤'});
-    lock = LockService.getScriptLock(); lock.waitLock(15000);
-    const book = SpreadsheetApp.openById(props.getProperty('SHEET_ID'));
-    if(q.action === 'stockRead' || q.action === 'stockWrite') return out(handleStock_(book,q));
-    const sheet = book.getSheetByName('HomeData') || book.insertSheet('HomeData');
-    const rev = Number(sheet.getRange('A1').getValue()) || 0;
-    const raw = sheet.getRange('B1').getValue();
-    if(q.action === 'read') return out({ok:true,rev,data:raw?JSON.parse(raw):null});
-    if(q.action !== 'write' || q.rev !== rev) return out({ok:false,error:'版本衝突，請重新同步'});
-    const d=q.data;
-    if(!d || !['tasks','logs','shopping'].every(k=>Array.isArray(d[k]))) return out({ok:false,error:'資料格式錯誤'});
-    const json=JSON.stringify(d);
-    if(json.length>45000) return out({ok:false,error:'資料超過目前容量，請先備份'});
-    sheet.getRange('A1:B1').setValues([[rev+1,json]]); SpreadsheetApp.flush();
-    return out({ok:true,rev:rev+1});
-  } catch(err) { return out({ok:false,error:'伺服器錯誤，請檢查部署設定'}); }
-  finally {if(lock && lock.hasLock())lock.releaseLock();}
+// Our Little Home V3.0 — row-level cloud records.
+// Keep HOME_SECRET and SHEET_ID Script Properties unchanged.
+// Legacy HomeData / HomeInventory are read only during migration and never deleted.
+const V3_SCHEMA={
+ tasks:{name:'V3_家庭事項',header:['ID','事項名稱','分類','週期(天)','圖示','JSON','更新時間'],display:x=>[x.name,x.cat,x.cycle,x.icon]},
+ logs:{name:'V3_完成紀錄',header:['ID','事項ID','事項名稱','完成日期','完成者','JSON','更新時間'],display:x=>[x.task,x.name,x.date,x.person]},
+ shopping:{name:'V3_購物清單',header:['ID','品名','已購買','JSON','更新時間'],display:x=>[x.name,x.done?'是':'否']},
+ products:{name:'V3_商品資料',header:['ID','品名','條碼','品牌','分類','JSON','更新時間'],display:x=>[x.name,x.barcode,x.brand,x.cat]},
+ units:{name:'V3_庫存明細',header:['ID','商品ID','購買日','效期','開封日','JSON','更新時間'],display:x=>[x.product,x.bought,x.expiry,x.opened]}
+};
+const V3_KEYS={home:['tasks','logs','shopping'],inventory:['products','units']};
+const V3_META='V3_同步設定';
+function doGet(){return ContentService.createTextOutput(JSON.stringify({ok:true,service:'Our Little Home',rowApi:3})).setMimeType(ContentService.MimeType.JSON)}
+function doPost(e){
+ const out=x=>ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON);
+ let lock;
+ try{
+   const q=JSON.parse(e.postData.contents),props=PropertiesService.getScriptProperties(),secret=props.getProperty('HOME_SECRET');
+   if(!secret||secret.length<16||q.secret!==secret)return out({ok:false,error:'密鑰錯誤'});
+   const m=/^(home|inventory)(Read|Apply)$/.exec(q.action||'');
+   // Prevent old app clients from writing to the old snapshot after migration.
+   if(!m)return out({ok:false,error:'請更新家庭小幫手 V3.0；舊版資料未變更'});
+   const id=props.getProperty('SHEET_ID');if(!id)return out({ok:false,error:'未設定 SHEET_ID'});
+   lock=LockService.getScriptLock();lock.waitLock(20000);
+   const book=SpreadsheetApp.openById(id);
+   v3Migrate_(book,props,id);
+   return out(m[2]==='Read'?v3Read_(book,m[1]):v3Apply_(book,m[1],q.ops));
+ }catch(err){return out({ok:false,error:String(err.message||'雲端同步失敗').slice(0,160)})}
+ finally{if(lock&&lock.hasLock())lock.releaseLock()}
 }
-
-// V2.4 庫存獨立工作表。舊版 read/write 仍僅存取 HomeData。
-function handleStock_(book,q) {
-  let sh=book.getSheetByName('HomeInventory');
-  let rev=sh ? Number(sh.getRange('A1').getValue()) || 0 : 0;
-  let raw='';
-  if(sh && sh.getLastColumn()>1){
-    const cells=sh.getRange(1,2,1,sh.getLastColumn()-1).getValues()[0];
-    raw=cells.filter(v=>v!=='').map(v=>{if(typeof v!=='string'||v.charAt(0)!=='#')throw Error('Invalid inventory chunk');return v.slice(1)}).join('');
-  }
-  if(q.action==='stockRead')return {ok:true,stockApi:1,rev:rev,data:raw?JSON.parse(raw):null};
-  if(q.rev!==rev)return {ok:false,error:'版本衝突，請重新同步'};
-  const d=q.data;
-  if(!d||!Array.isArray(d.products)||!Array.isArray(d.units))return {ok:false,error:'庫存格式錯誤'};
-  const ids=new Set();
-  for(const p of d.products){if(!p||typeof p.id!=='string'||!/^[-.\w]+$/.test(p.id)||ids.has(p.id)||typeof p.name!=='string'||!p.name.trim()||typeof p.barcode!=='string'||typeof p.brand!=='string'||typeof p.cat!=='string')return {ok:false,error:'商品格式錯誤'};ids.add(p.id)}
-  const units=new Set();
-  for(const u of d.units){if(!u||typeof u.id!=='string'||!/^[-.\w]+$/.test(u.id)||units.has(u.id)||!ids.has(u.product)||typeof u.expiry!=='string'||typeof u.opened!=='string'||typeof u.bought!=='string')return {ok:false,error:'庫存批次格式錯誤'};units.add(u.id)}
-  const json=JSON.stringify(d);
-  if(json.length>300000)return {ok:false,error:'庫存容量上限，請先備份'};
-  if(!sh)sh=book.insertSheet('HomeInventory');
-  const chunks=[];for(let i=0;i<json.length;){let end=Math.min(i+30000,json.length);if(end<json.length&&json.charCodeAt(end-1)>=0xD800&&json.charCodeAt(end-1)<=0xDBFF)end--;chunks.push('#'+json.slice(i,end));i=end;}
-  const width=Math.max(sh.getLastColumn(),chunks.length+1);
-  const row=[rev+1,...chunks];while(row.length<width)row.push('');
-  if(sh.getMaxColumns()<width)sh.insertColumnsAfter(sh.getMaxColumns(),width-sh.getMaxColumns());
-  sh.getRange(1,1,1,width).setValues([row]);SpreadsheetApp.flush();
-  return {ok:true,stockApi:1,rev:rev+1};
+function v3Canonical_(x){return Array.isArray(x)?x.map(v3Canonical_):x&&typeof x==='object'?Object.fromEntries(Object.keys(x).sort().map(k=>[k,v3Canonical_(x[k])])):x}
+function v3Same_(a,b){return JSON.stringify(v3Canonical_(a))===JSON.stringify(v3Canonical_(b))}
+function v3Id_(x){return typeof x==='string'&&/^[A-Za-z0-9_.-]+$/.test(x)&&x.length<=200}
+function v3String_(x){return typeof x==='string'}
+function v3ValidRecord_(k,x){
+ if(!x||!v3Id_(x.id)||JSON.stringify(x).length>40000)return false;
+ if(k==='tasks')return [x.name,x.icon,x.cat].every(v3String_)&&Number.isFinite(Number(x.cycle))&&Number(x.cycle)>0;
+ if(k==='logs')return [x.task,x.name,x.date,x.person].every(v3String_);
+ if(k==='shopping')return v3String_(x.name)&&typeof x.done==='boolean';
+ if(k==='products')return [x.name,x.barcode,x.brand,x.cat].every(v3String_)&&!!x.name.trim();
+ if(k==='units')return v3Id_(x.product)&&[x.bought,x.expiry,x.opened].every(v3String_);
+ return false;
 }
-function doGet(){return ContentService.createTextOutput(JSON.stringify({ok:true,service:'Our Little Home',stockApi:1})).setMimeType(ContentService.MimeType.JSON)}
+function v3Validate_(group,d){
+ const keys=V3_KEYS[group];
+ if(!d||!keys.every(k=>Array.isArray(d[k])&&d[k].every(r=>v3ValidRecord_(k,r))&&new Set(d[k].map(r=>r.id)).size===d[k].length))throw Error('資料格式異常，未寫入');
+ if(group==='inventory'){const ids=new Set(d.products.map(r=>r.id));if(d.units.some(r=>!ids.has(r.product)))throw Error('庫存商品與批次關聯衝突，未寫入')}
+}
+function v3Empty_(group){return Object.fromEntries(V3_KEYS[group].map(k=>[k,[]]))}
+function v3Legacy_(book,group){
+ const name=group==='home'?'HomeData':'HomeInventory',sh=book.getSheetByName(name);
+ if(!sh)return {rev:0,data:v3Empty_(group)};
+ const rev=Number(sh.getRange('A1').getValue())||0;
+ if(!Number.isSafeInteger(rev)||rev<0)throw Error('舊版資料版本異常，未移轉');
+ let raw='';
+ if(group==='home')raw=sh.getRange('B1').getValue();
+ else if(sh.getLastColumn()>1)raw=sh.getRange(1,2,1,sh.getLastColumn()-1).getValues()[0].filter(x=>x!=='').map(x=>{if(typeof x!=='string'||x[0]!=='#')throw Error('舊版庫存格式異常，未移轉');return x.slice(1)}).join('');
+ if(!raw&&rev>0)throw Error('舊版資料遺失，未移轉');
+ const data=raw?JSON.parse(raw):v3Empty_(group);v3Validate_(group,data);return {rev,data};
+}
+function v3SafeCell_(x){return typeof x==='string'&&/^[=+\-@]/.test(x)?"'"+x:x}
+function v3Row_(k,x){return ["'"+x.id,...V3_SCHEMA[k].display(x).map(v3SafeCell_),'#'+JSON.stringify(x),new Date()]}
+function v3Migrate_(book,props,id){
+ const marker='HOME_V3_MIGRATION_'+id,state=props.getProperty(marker);
+ if(state==='done'){
+   if(!book.getSheetByName(V3_META)||Object.values(V3_SCHEMA).some(t=>!book.getSheetByName(t.name)))throw Error('V3 工作表缺失，已暫停同步');
+   return;
+ }
+ if(state&&state!=='running')throw Error('移轉狀態異常');
+ // Validate both sources completely before writing any new sheets.
+ const h=v3Legacy_(book,'home'),i=v3Legacy_(book,'inventory');
+ if(!state&&[V3_META,...Object.values(V3_SCHEMA).map(t=>t.name)].some(n=>book.getSheetByName(n)))throw Error('已有同名 V3 工作表，請先確認，未覆蓋資料');
+ props.setProperty(marker,'running');
+ // Retry only the V3 sheets belonging to this unfinished migration; originals remain intact.
+ for(const group of Object.keys(V3_KEYS)){
+   const data=group==='home'?h.data:i.data;
+   for(const k of V3_KEYS[group]){
+     const schema=V3_SCHEMA[k],sh=book.getSheetByName(schema.name)||book.insertSheet(schema.name);
+     sh.clearContents();sh.appendRow(schema.header);sh.setFrozenRows(1);
+     if(data[k].length){v3Grow_(sh,data[k].length+1);sh.getRange(2,1,data[k].length,schema.header.length).setValues(data[k].map(x=>v3Row_(k,x)))}
+   }
+ }
+ const meta=book.getSheetByName(V3_META)||book.insertSheet(V3_META);
+ meta.clearContents();meta.getRange(1,1,3,2).setValues([['資料類別','版本'],['home',h.rev],['inventory',i.rev]]);
+ SpreadsheetApp.flush();
+ // Verify data before making migration authoritative.
+ if(!v3Same_(v3Dataset_(book,'home').data,h.data)||!v3Same_(v3Dataset_(book,'inventory').data,i.data))throw Error('移轉驗證失敗，舊資料保留');
+ props.setProperty(marker,'done');
+}
+function v3Grow_(sh,n){if(n>sh.getMaxRows())sh.insertRowsAfter(sh.getMaxRows(),n-sh.getMaxRows())}
+function v3Dataset_(book,group){
+ const data={},rows={};
+ for(const k of V3_KEYS[group]){
+   const schema=V3_SCHEMA[k],sh=book.getSheetByName(schema.name);
+   const values=sh.getDataRange().getValues();
+   if(!v3Same_(values[0].slice(0,schema.header.length),schema.header))throw Error('V3 工作表表頭遭修改');
+   data[k]=[];rows[k]=new Map();
+   for(let n=1;n<values.length;n++){
+     const r=values[n],raw=r[schema.header.length-2];
+     if(r.every(v=>v===''))continue;
+     if(typeof raw!=='string'||raw[0]!=='#')throw Error('V3 工作表資料異常');
+     const x=JSON.parse(raw.slice(1));if(![x.id,"'"+x.id].includes(String(r[0]))||rows[k].has(x.id))throw Error('V3 工作表 ID 異常');
+     data[k].push(x);rows[k].set(x.id,n+1);
+   }
+ }
+ v3Validate_(group,data);return {data,rows};
+}
+function v3RevCell_(book,group){const sh=book.getSheetByName(V3_META),n=group==='home'?2:3;if(sh.getRange(n,1).getValue()!==group)throw Error('版本工作表異常');return sh.getRange(n,2)}
+function v3Read_(book,group){const {data}=v3Dataset_(book,group),rev=Number(v3RevCell_(book,group).getValue());if(!Number.isSafeInteger(rev)||rev<0)throw Error('雲端版本異常');return {ok:true,rowApi:3,rev,data:rev===0&&V3_KEYS[group].every(k=>!data[k].length)?null:data}}
+function v3Apply_(book,group,ops){
+ if(!Array.isArray(ops)||ops.length>10000)throw Error('待同步資料過多或格式異常');
+ const current=v3Dataset_(book,group),seen=new Set(),changes=[];
+ const maps=Object.fromEntries(V3_KEYS[group].map(k=>[k,new Map(current.data[k].map(r=>[r.id,r]))]));
+ for(const op of ops){
+   if(!op||!V3_KEYS[group].includes(op.kind)||!v3Id_(op.id)||!['before','after'].every(k=>op[k]===null||(v3ValidRecord_(op.kind,op[k])&&op[k].id===op.id)))throw Error('同步操作格式異常');
+   const key=op.kind+':'+op.id;if(seen.has(key))throw Error('重複同步操作');seen.add(key);
+   const map=maps[op.kind],old=map.get(op.id)||null;
+   if(v3Same_(old,op.after))continue; // retry after a lost response is idempotent.
+   if(!v3Same_(old,op.before))return {ok:false,error:'版本衝突，請重新同步'};
+   if(op.after===null)map.delete(op.id);else map.set(op.id,op.after);
+   changes.push(op);
+ }
+ const next=Object.fromEntries(V3_KEYS[group].map(k=>[k,[...maps[k].values()]]));v3Validate_(group,next);
+ const cell=v3RevCell_(book,group);let rev=Number(cell.getValue());if(!Number.isSafeInteger(rev)||rev<0)throw Error('雲端版本異常');
+ if(changes.length){
+   // Bump revision first so a partial write remains visible. Apply only affected rows.
+   cell.setValue(++rev);SpreadsheetApp.flush();
+   const rank=op=>op.kind==='products'&&op.after!==null?0:op.kind==='products'?2:1;
+   changes.sort((a,b)=>rank(a)-rank(b));
+   // Clearing a row rather than deleting it keeps other row indexes stable.
+   for(const op of changes){
+     const sh=book.getSheetByName(V3_SCHEMA[op.kind].name),width=V3_SCHEMA[op.kind].header.length,row=current.rows[op.kind].get(op.id);
+     if(op.after===null){if(row)sh.getRange(row,1,1,width).clearContent()}
+     else if(row)sh.getRange(row,1,1,width).setValues([v3Row_(op.kind,op.after)]);
+     else sh.appendRow(v3Row_(op.kind,op.after));
+   }
+   SpreadsheetApp.flush();
+ }
+ return {ok:true,rowApi:3,rev,data:v3Dataset_(book,group).data};
+}
