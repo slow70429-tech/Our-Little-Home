@@ -1,4 +1,4 @@
-/* Our Little Home V3.1 — independent pantry storage and sync. */
+/* Our Little Home V3.3 — independent pantry storage and sync. */
 const STOCK_KEY='our-little-home-inventory-v24';
 const stockEmpty=()=>({products:[],units:[]});
 let stock={data:stockEmpty(),base:stockEmpty(),rev:0,seq:0,dirty:false,url:'',last:''};
@@ -41,8 +41,8 @@ function stockClassify(name,brand='',tags=[]){
  return '其他';
 }
 function stockLocalize(code,p={}){
- const known=stockKnown[code],raw=stockText(p.product_name||p.name),rawBrand=stockText(p.brands||p.brand,80);
- const zh=[p.product_name_zh_tw,p.product_name_zh_hant,p.product_name_zh].map(x=>stockText(x)).find(x=>/[\u3400-\u9fff]/.test(x))||'';let name=zh?stockTw(zh):raw,brand=stockText(p.brands_zh_tw||p.brands_zh,80)||rawBrand;
+ const known=stockKnown[code],raw=[p.product_name,p.name,p.product_name_en,p.product_name_ja,p.generic_name,p.generic_name_en].map(x=>stockText(x)).find(Boolean)||'',rawBrand=[p.brands,p.brand,p.brands_en].map(x=>stockText(x,80)).find(Boolean)||'';
+ const zh=[p.product_name_zh_tw,p.product_name_zh_hant,p.product_name_zh,p.product_name_zh_hk,p.product_name_zh_cn,p.generic_name_zh].map(x=>stockText(x)).find(x=>/[\u3400-\u9fff]/.test(x))||'';let name=zh?stockTw(zh):raw,brand=[p.brands_zh_tw,p.brands_zh].map(x=>stockText(x,80)).find(Boolean)||rawBrand;
  if(!zh){for(const [r,v] of stockNameRules)name=name.replace(r,v);name=stockTw(name)}
  for(const [r,v] of stockBrandRules)brand=brand.replace(r,v);brand=stockTw(brand);
  if(known){name=known.name;brand=known.brand}
@@ -154,7 +154,7 @@ function stockFields(p,compact=false){let other=`<label>品牌（選填）<input
 function stockEditSave(e,id,back=false){e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),p=stockById(id);if(!p)return toast('商品已不存在');if(!f.name.trim())return toast('請輸入品名');f.barcode=stockCode(f.barcode);if(f.barcode&&stock.data.products.some(x=>x.id!==id&&x.barcode===f.barcode))return toast('已有相同條碼商品');Object.assign(p,f,{name:f.name.trim()});stockSave();$('modal').close();render();if(back)stockForm(id)}
 function stockEditUnit(id){let u=stock.data.units.find(x=>x.id===id);if(!u)return;show(`<form onsubmit="stockUnitSave(event,'${id}')"><h2>修改批次日期</h2><label>購買日期<input type="date" name="bought" value="${esc(u.bought)}" required max="${today()}"></label><label>有效期限<input type="date" name="expiry" value="${esc(u.expiry)}"></label><label>開封日期（空白表示未開封）<input type="date" name="opened" value="${esc(u.opened)}" max="${today()}"></label><button class="primary">儲存</button> <button type="button" onclick="$('modal').close()">取消</button></form>`)}
 function stockUnitSave(e,id){e.preventDefault();let u=stock.data.units.find(x=>x.id===id);if(!u)return toast('該批次已不存在');let f=Object.fromEntries(new FormData(e.target));if(f.opened&&f.opened<f.bought)return toast('開封日期不能早於購入日期');Object.assign(u,f);stockSave();$('modal').close();render()}
-function stockForm(id='',prefill={}){let p=stockById(id)||{name:'',brand:'',cat:'其他',barcode:'',...prefill},sug=id?stockSuggestion(p):null;show(`<form id="stockForm" onsubmit="stockReceive(event,'${id}')"><h2 tabindex="-1" autofocus>${id?'商品入庫':'新增商品'}</h2>${id?`<div class="stock-product-summary"><span class="emoji">${stockIcon(p.cat)}</span><div><strong>${esc(p.name)}</strong><small>${esc([p.brand,p.cat].filter(Boolean).join(' · '))} · 現有 ${stockUnits(id).length} 件</small></div><button type="button" onclick="stockEdit('${id}',false,true)">編輯</button></div>${sug.changed?`<div class="stock-suggest"><span>中文／分類建議：${esc(sug.name)} · ${esc(sug.cat)}</span><button type="button" onclick="stockEdit('${id}',true,true)">套用</button></div>`:''}`:`${prefill.source?`<small class="stock-origin">${prefill.source==='local'?'本機台灣商品對照':prefill.source==='zh'?'商品資料庫中文名稱':prefill.source==='translation'?'Google 翻譯建議（請核對包裝）':prefill.suggested?'常用商品詞彙已轉換':'商品名稱來源：Open Food Facts'}${prefill.partial?' · 部分原文保留，請確認名稱':' · 請確認包裝'}</small>`:''}${stockFields(p,!!p.barcode)}${stockSourceFields(p)}<button type="button" class="wide" onclick="stockTranslateForm(this)">翻譯成中文</button>`}<label>數量<div class="stock-qty"><button type="button" aria-label="減少數量" onclick="stockQtyStep(-1)">−</button><input id="stockQty" type="number" inputmode="numeric" name="qty" min="1" max="100" step="1" value="1" required><button type="button" aria-label="增加數量" onclick="stockQtyStep(1)">＋</button></div></label><label>有效期限（選填）<input id="stockExpiry" name="expiry" type="date"></label><button class="stock-ocr" type="button" onclick="$('expiryPhoto').click()">📷 拍效期（實驗）</button><input hidden id="expiryPhoto" type="file" accept="image/*" capture="environment" onchange="readExpiry(this)"><div id="ocrResult" role="status"></div><label class="line stock-open-check"><input style="width:auto" type="checkbox" name="opened"> 這批已開封（今天）</label><div class="stock-form-actions"><button class="primary">確認入庫</button><button type="button" onclick="$('modal').close()">取消</button></div></form>`)}
+function stockForm(id='',prefill={}){let p=stockById(id)||{name:'',brand:'',cat:'其他',barcode:'',...prefill},sug=id?stockSuggestion(p):null;show(`<form id="stockForm" onsubmit="stockReceive(event,'${id}')"><h2 tabindex="-1" autofocus>${id?'商品入庫':'新增商品'}</h2>${id?`<div class="stock-product-summary"><span class="emoji">${stockIcon(p.cat)}</span><div><strong>${esc(p.name)}</strong><small>${esc([p.brand,p.cat].filter(Boolean).join(' · '))} · 現有 ${stockUnits(id).length} 件</small></div><button type="button" onclick="stockEdit('${id}',false,true)">編輯</button></div>${sug.changed?`<div class="stock-suggest"><span>中文／分類建議：${esc(sug.name)} · ${esc(sug.cat)}</span><button type="button" onclick="stockEdit('${id}',true,true)">套用</button></div>`:''}`:`${prefill.source?`<small class="stock-origin">${prefill.source==='local'?'本機台灣商品對照':prefill.source==='zh'?'商品資料庫中文名稱':prefill.source==='translation'?'Google 翻譯建議（請核對包裝）':prefill.suggested?'常用商品詞彙已轉換':'商品名稱來源：Open Food Facts'}${prefill.partial?' · 部分原文保留，請確認名稱':' · 請確認包裝'}</small>`:''}${prefill.lookupPending?`<div id="stockLookupStatus" class="stock-suggest" role="status">已掃到條碼 ${esc(p.barcode)} · 查詢中…</div>`:''}${stockFields(p,!!p.barcode)}${prefill.lookupPending?'<input type="hidden" name="originalName"><input type="hidden" name="originalBrand">':stockSourceFields(p)}<button type="button" class="wide" onclick="stockTranslateForm(this)">翻譯成中文</button>`}<label>數量<div class="stock-qty"><button type="button" aria-label="減少數量" onclick="stockQtyStep(-1)">−</button><input id="stockQty" type="number" inputmode="numeric" name="qty" min="1" max="100" step="1" value="1" required><button type="button" aria-label="增加數量" onclick="stockQtyStep(1)">＋</button></div></label><label>有效期限（選填）<input id="stockExpiry" name="expiry" type="date"></label><button class="stock-ocr" type="button" onclick="$('expiryPhoto').click()">📷 拍效期（實驗）</button><input hidden id="expiryPhoto" type="file" accept="image/*" capture="environment" onchange="readExpiry(this)"><div id="ocrResult" role="status"></div><label class="line stock-open-check"><input style="width:auto" type="checkbox" name="opened"> 這批已開封（今天）</label><div class="stock-form-actions"><button class="primary">確認入庫</button><button type="button" onclick="$('modal').close()">取消</button></div></form>`)}
 function stockReceive(e,id){e.preventDefault();let f=Object.fromEntries(new FormData(e.target)),qty=Number(f.qty),p=stockById(id);if(!Number.isInteger(qty)||qty<1||qty>100)return toast('請輸入 1～100 件');if(id&&!p)return toast('商品已不存在，請重新掃描');if(!p){let barcode=stockCode(f.barcode);if(!f.name.trim())return toast('請輸入品名');if(barcode&&!isBarcode(barcode))return toast('條碼格式不正確');p=barcode&&stock.data.products.find(x=>x.barcode===barcode);if(p&&!confirm('此條碼已有商品，加入「'+p.name+'」？'))return;if(!p){p={id:barcode?'barcode-'+barcode:uid(),name:f.name.trim(),brand:(f.brand||'').trim(),cat:f.cat,barcode};if(f.originalName)p.originalName=stockText(f.originalName);if(f.originalBrand)p.originalBrand=stockText(f.originalBrand,80);stock.data.products.push(p)}}for(let i=0;i<qty;i++)stock.data.units.push({id:uid(),product:p.id,bought:today(),expiry:f.expiry||'',opened:f.opened?today():''});stockSave();$('modal').close();stockCat='全部';stockFilter='all';stockQuery='';render();toast('已入庫 '+qty+' 件')}
 function loadLocalScript(path){if(!scriptLoads[path])scriptLoads[path]=new Promise((resolve,reject)=>{let script=document.createElement('script');script.src=path;script.onload=resolve;script.onerror=()=>{delete scriptLoads[path];script.remove();reject(Error('掃描元件無法載入'))};document.head.append(script)});return scriptLoads[path]}
 function stopScan(){scanSession++;try{scanControls?.stop()}catch{}scanControls=null;try{scanStream?.getTracks().forEach(t=>t.stop())}catch{}scanStream=null}
@@ -162,10 +162,80 @@ function scanDialog(){show(`<h2>掃描商品條碼</h2><div class="scan-viewport
 function scanNote(t){let el=$('scanNote');if(el)el.textContent=t}
 async function startScan(){stopScan();let token=scanSession;if(!navigator.mediaDevices?.getUserMedia)return scanNote('此瀏覽器不支援相機，請選圖或輸入條碼。');try{scanNote('正在啟動相機…');await loadLocalScript('./vendor/zxing-browser.min.js');if(token!==scanSession||!$('stockVideo'))return;let stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});if(token!==scanSession||!$('stockVideo')){stream.getTracks().forEach(t=>t.stop());return}scanStream=stream;let reader=new ZXingBrowser.BrowserMultiFormatReader();let controls=await reader.decodeFromStream(stream,$('stockVideo'),(result,error,ctl)=>{if(token!==scanSession||!result)return;let code=stockCode(result.getText());if(isBarcode(code)){ctl.stop();foundCode(code)}else scanNote('請掃描商品數字條碼（EAN／UPC）。')});if(token!==scanSession){controls.stop();return}scanControls=controls;scanNote('對準商品條碼，辨識成功後會自動停止。')}catch(e){if(token===scanSession){stopScan();scanNote('相機無法使用，請允許相機權限、使用 HTTPS，或選圖／手動輸入。')}}}
 async function scanPhoto(input){let file=input.files[0];if(!file)return;stopScan();let token=scanSession,url=URL.createObjectURL(file);try{scanNote('辨識照片中…');await loadLocalScript('./vendor/zxing-browser.min.js');let r=await new ZXingBrowser.BrowserMultiFormatReader().decodeFromImageUrl(url);if(token===scanSession)foundCode(r.getText())}catch{if(token===scanSession)scanNote('找不到條碼，請換一張清楚照片或手動輸入。')}finally{URL.revokeObjectURL(url)}}
-async function foundCode(raw){let code=stockCode(raw);if(!isBarcode(code))return scanNote('請輸入 8～14 位數字商品條碼。');stopScan();let token=scanSession;let p=stock.data.products.find(x=>x.barcode===code);if(p){$('modal').close();stockForm(p.id);return}if(stockKnown[code]){$('modal').close();stockForm('',stockLocalize(code));return}scanNote('查詢商品名稱中…');let btn=$('scanCode');if(btn)btn.value=code;let controller=new AbortController(),timer=setTimeout(()=>controller.abort(),8000),prefill={barcode:code,cat:'其他'};try{let r=await fetch('https://world.openfoodfacts.org/api/v2/product/'+encodeURIComponent(code)+'?fields=product_name_zh,product_name_zh_tw,product_name_zh_hant,product_name,brands,brands_zh,brands_zh_tw,quantity,categories_tags',{signal:controller.signal,credentials:'omit'});if(!r.ok)throw Error();let j=await r.json();if(j.status===1&&j.product)prefill=stockLocalize(code,j.product)}catch{}finally{clearTimeout(timer)}if(token!==scanSession||!$('scanCode'))return;
- if(stockNeedsChinese(prefill.name)||stockNeedsChinese(prefill.brand)){
-  scanNote('正在查詢繁體中文名稱…');prefill=await stockCloudChinese(prefill);
+const STOCK_LOOKUP_FIELDS='product_name,product_name_en,product_name_ja,product_name_zh,product_name_zh_tw,product_name_zh_hant,product_name_zh_hk,product_name_zh_cn,generic_name,generic_name_en,generic_name_zh,brands,brands_en,brands_zh,brands_zh_tw,quantity,categories_tags';
+function stockLookupResult(j,code){
+ if(!j||typeof j!=='object')return {state:'error'};
+ if(j.product&&((j.status===1||j.status==='1')||typeof j.status==='string'&&j.status.startsWith('success'))){
+   const p=stockLocalize(code,j.product);
+   return p.name?{state:'found',p}:{state:'incomplete',p};
  }
- if(token!==scanSession||!$('scanCode'))return;$('modal').close();stockForm('',prefill);if(!prefill.name)toast('沒有查到商品，輸入一次名稱即可')}
+ if((j.status===0||j.status==='0')||j.result?.id==='product_not_found')return {state:'missing'};
+ return {state:'error'};
+}
+async function stockLookupDirect(code,version=3){
+ const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6500);
+ try{
+  const url='https://world.openfoodfacts.org/api/v'+version+'/product/'+encodeURIComponent(code)+'?product_type=all&lc=zh&cc=tw&fields='+encodeURIComponent(STOCK_LOOKUP_FIELDS);
+  const r=await fetch(url,{signal:controller.signal,credentials:'omit'});
+  if(r.status===429)return {state:'limited'};
+  if(r.status===404){
+   // V3 explicit not-found JSON; generic HTTP 404 may mean the endpoint is unavailable.
+   try{const j=await r.json();if(stockLookupResult(j,code).state==='missing')return {state:'missing'}}catch{}
+   return {state:'error'};
+  }
+  if(!r.ok)return {state:'error'};
+  return stockLookupResult(await r.json(),code);
+ }catch(e){return {state:e?.name==='AbortError'?'timeout':'error'}}
+ finally{clearTimeout(timer)}
+}
+async function stockLookup(code,notify){
+ if(!navigator.onLine)return {state:'offline'};
+ let r=await stockLookupDirect(code);
+ if(r.state==='found'||r.state==='missing'||r.state==='incomplete'||r.state==='limited')return r;
+ // An optional, authenticated Apps Script route can handle network/CORS failures.
+ if(cfg.url&&cfg.secret){
+  notify('瀏覽器查詢失敗，改用家庭雲端備援…');
+  try{const q=await api('lookupProduct',{barcode:code});r=stockLookupResult(q.result,code);if(r.state!=='error')return r;if(q.state==='limited')return {state:'limited'}}catch{}
+ }
+ notify('嘗試相容查詢…');
+ return stockLookupDirect(code,2);
+}
+function stockLookupFormAlive(form,code){return !!form&&form.isConnected&&$('modal').open&&$('stockForm')===form&&form.elements.barcode.value===code}
+async function foundCode(raw){
+ let code=stockCode(raw);if(!isBarcode(code))return scanNote('請輸入 8～14 位數字商品條碼。');
+ stopScan();let p=stock.data.products.find(x=>x.barcode===code);
+ if(p){$('modal').close();stockForm(p.id);return}
+ if(stockKnown[code]){$('modal').close();stockForm('',stockLocalize(code));return}
+ // Open the intake form immediately, even if the network is slow or offline.
+ $('modal').close();stockForm('',{barcode:code,cat:'其他',lookupPending:true});
+ const form=$('stockForm'),status=$('stockLookupStatus');
+ if(!form||!status)return;
+ const edited=new Set();
+ form.addEventListener('input',e=>{if(e.target.name)edited.add(e.target.name)});
+ form.addEventListener('change',e=>{if(e.target.name)edited.add(e.target.name)});
+ const alive=()=>stockLookupFormAlive(form,code),note=t=>{if(alive())status.textContent='條碼 '+code+' · '+t};
+ const set=(key,value)=>{if(!edited.has(key))form.elements[key].value=value||''};
+ const apply=p=>{if(!alive())return;set('name',p.name);set('brand',p.brand);set('cat',p.cat);if(!edited.has('name'))set('originalName',p.originalName);if(!edited.has('brand'))set('originalBrand',p.originalBrand);
+ const summary=form.querySelector('.stock-form-details summary');if(summary)summary.textContent='品牌、條碼'+(form.elements.brand.value?' · '+form.elements.brand.value:'');};
+ let r;
+ try{r=await stockLookup(code,note)}catch{r={state:'error'}}
+ if(!alive())return;
+ if(r.p)apply(r.p);
+ if(r.state==='found'){
+   note('已查到商品，請核對包裝。');
+   if(stockNeedsChinese(r.p.name)||stockNeedsChinese(r.p.brand)){
+     note('已帶入品名，中文建議查詢中（可直接入庫）…');
+     const before={name:form.elements.name.value,brand:form.elements.brand.value,cat:form.elements.cat.value};
+     const translated=await stockCloudChinese(r.p);
+     if(!alive())return;
+     // Do not replace manual edits or a name the user translated during lookup.
+     for(const k of ['name','brand','cat'])if(form.elements[k].value!==before[k])edited.add(k);
+     apply(translated);note('已查到商品，請核對品名；部分原文可能保留。');
+   }
+ }else{
+  const messages={missing:'資料庫未收錄此商品',incomplete:'資料庫有條碼，但未提供品名',offline:'目前離線',timeout:'查詢逾時',limited:'資料庫查詢頻率受限，請稍後重試',error:'商品資料庫連線失敗'};
+  note((messages[r.state]||messages.error)+'。可手動填寫一次，入庫後下次掃描會自動帶入。');
+ }
+}
 function expiryCandidates(str){let set=new Set();for(let m of String(str).matchAll(/(?:^|[^\d])(20\d{2}|1\d{2})[\s.\/年-]+(\d{1,2})[\s.\/月-]+(\d{1,2})(?=日|[^\d]|$)/g)){let y=Number(m[1]);if(y<200)y+=1911;let d=y+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');if(stockDate(d))set.add(d)}for(let m of String(str).matchAll(/\b(20\d{2})(\d{2})(\d{2})\b/g)){let d=m[1]+'-'+m[2]+'-'+m[3];if(stockDate(d))set.add(d)}return [...set]}
 async function readExpiry(input){let file=input.files[0];if(!file)return;let token=++ocrSession,worker;let target=$('ocrResult');if(!target)return;target.textContent='正在載入文字辨識（首次可能較慢）…';try{await loadLocalScript('./vendor/tesseract.min.js');if(token!==ocrSession)return;worker=await Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',logger:m=>{if(token===ocrSession&&$('ocrResult')&&m.status==='recognizing text')$('ocrResult').textContent='辨識中 '+Math.round(m.progress*100)+'%'}});if(token!==ocrSession)return;let r=await worker.recognize(file);if(token!==ocrSession||!$('ocrResult'))return;let dates=expiryCandidates(r.data.text);$('ocrResult').innerHTML=dates.length?'請核對包裝上的效期，再點選日期：<div class="line">'+dates.map(d=>`<button type="button" onclick="$('stockExpiry').value='${d}';$('ocrResult').textContent='已選擇 ${d}，請再核對包裝'">${d}</button>`).join('')+'</div>':'沒有辨識到完整日期，請手動輸入。';}catch{if(token===ocrSession&&$('ocrResult'))$('ocrResult').textContent='辨識失敗，請手動選擇日期。'}finally{if(worker)await worker.terminate().catch(()=>{})}}

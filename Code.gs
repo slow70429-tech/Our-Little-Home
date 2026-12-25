@@ -10,7 +10,7 @@ const V3_SCHEMA={
 };
 const V3_KEYS={home:['tasks','logs','shopping'],inventory:['products','units']};
 const V3_META='V3_同步設定';
-function doGet(){return ContentService.createTextOutput(JSON.stringify({ok:true,service:'Our Little Home',rowApi:3})).setMimeType(ContentService.MimeType.JSON)}
+function doGet(){return ContentService.createTextOutput(JSON.stringify({ok:true,service:'Our Little Home',rowApi:3,lookupApi:1})).setMimeType(ContentService.MimeType.JSON)}
 function doPost(e){
  const out=x=>ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON);
  let lock;
@@ -24,6 +24,8 @@ function doPost(e){
      const translate=t=>t?LanguageApp.translate(t,'','zh-TW'):'';
      return out({ok:true,name:translate(name),brand:translate(brand)});
    }
+   // Read-only barcode lookup, before any spreadsheet access.
+   if(q.action==='lookupProduct')return out(v3LookupProduct_(q.barcode));
    const m=/^(home|inventory)(Read|Apply)$/.exec(q.action||'');
    // Prevent old app clients from writing to the old snapshot after migration.
    if(!m)return out({ok:false,error:'請更新家庭小幫手 V3.0；舊版資料未變更'});
@@ -144,4 +146,20 @@ function v3Apply_(book,group,ops){
    SpreadsheetApp.flush();
  }
  return {ok:true,rowApi:3,rev,data:v3Dataset_(book,group).data};
+}
+
+function v3LookupProduct_(barcode){
+ if(typeof barcode!=='string'||!/^\d{8,14}$/.test(barcode))return {ok:false,error:'條碼格式不正確'};
+ const fields='product_name,product_name_en,product_name_ja,product_name_zh,product_name_zh_tw,product_name_zh_hant,product_name_zh_hk,product_name_zh_cn,generic_name,generic_name_en,generic_name_zh,brands,brands_en,brands_zh,brands_zh_tw,quantity,categories_tags';
+ const url='https://world.openfoodfacts.org/api/v3/product/'+encodeURIComponent(barcode)+'?product_type=all&lc=zh&cc=tw&fields='+encodeURIComponent(fields);
+ const response=UrlFetchApp.fetch(url,{headers:{'User-Agent':'OurLittleHome/3.3 (https://slow70429-tech.github.io/Our-Little-Home/)'},muteHttpExceptions:true,followRedirects:true});
+ const status=response.getResponseCode();
+ if(status===429)return {ok:true,state:'limited'};
+ if(status!==200&&status!==404)return {ok:true,state:'error'};
+ let result;try{result=JSON.parse(response.getContentText())}catch(e){return {ok:true,state:'error'}}
+ // Return only requested product fields and status; never household data.
+ const product={};if(result.product)for(const k of fields.split(','))if(Object.prototype.hasOwnProperty.call(result.product,k)){
+  const v=result.product[k];if(typeof v==='string')product[k]=v.slice(0,300);else if(k==='categories_tags'&&Array.isArray(v))product[k]=v.filter(x=>typeof x==='string').slice(0,100).map(x=>x.slice(0,120));
+ }
+ return {ok:true,result:{status:result.status,result:{id:result.result&&result.result.id},...(result.product?{product}: {})}};
 }
