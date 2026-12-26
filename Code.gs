@@ -10,7 +10,7 @@ const V3_SCHEMA={
 };
 const V3_KEYS={home:['tasks','logs','shopping'],inventory:['products','units']};
 const V3_META='V3_同步設定';
-function doGet(){return ContentService.createTextOutput(JSON.stringify({ok:true,service:'Our Little Home',rowApi:3,lookupApi:1})).setMimeType(ContentService.MimeType.JSON)}
+function doGet(){return ContentService.createTextOutput(JSON.stringify({ok:true,service:'Our Little Home',rowApi:3,lookupApi:1,boardApi:1})).setMimeType(ContentService.MimeType.JSON)}
 function doPost(e){
  const out=x=>ContentService.createTextOutput(JSON.stringify(x)).setMimeType(ContentService.MimeType.JSON);
  let lock;
@@ -26,12 +26,14 @@ function doPost(e){
    }
    // Read-only barcode lookup, before any spreadsheet access.
    if(q.action==='lookupProduct')return out(v3LookupProduct_(q.barcode));
+   const board=q.action==='boardSync';
    const m=/^(home|inventory)(Read|Apply)$/.exec(q.action||'');
    // Prevent old app clients from writing to the old snapshot after migration.
-   if(!m)return out({ok:false,error:'請更新家庭小幫手 V3.0；舊版資料未變更'});
+   if(!m&&!board)return out({ok:false,error:'請更新家庭小幫手 V3.0；舊版資料未變更'});
    const id=props.getProperty('SHEET_ID');if(!id)return out({ok:false,error:'未設定 SHEET_ID'});
    lock=LockService.getScriptLock();lock.waitLock(20000);
    const book=SpreadsheetApp.openById(id);
+   if(board)return out(boardSync_(book,q.events));
    v3Migrate_(book,props,id);
    return out(m[2]==='Read'?v3Read_(book,m[1]):v3Apply_(book,m[1],q.ops));
  }catch(err){return out({ok:false,error:String(err.message||'雲端同步失敗').slice(0,160)})}
@@ -162,4 +164,48 @@ function v3LookupProduct_(barcode){
   const v=result.product[k];if(typeof v==='string')product[k]=v.slice(0,300);else if(k==='categories_tags'&&Array.isArray(v))product[k]=v.filter(x=>typeof x==='string').slice(0,100).map(x=>x.slice(0,120));
  }
  return {ok:true,result:{status:result.status,result:{id:result.result&&result.result.id},...(result.product?{product}: {})}};
+}
+
+
+// V3.4 board is independent of the V3 migration and of home/inventory revisions.
+// Called only after shared-secret verification and with the existing script lock held.
+const BOARD_SHEET='V34_家庭留言板';
+const BOARD_HEADERS=['ID','時間','成員','動作','目標ID','JSON'];
+function boardEventValid_(e){
+ if(!e||!v3Id_(e.id)||!['爸爸','媽媽'].includes(e.person)||typeof e.at!=='string'||!Number.isFinite(Date.parse(e.at))||JSON.stringify(e).length>5000)return false;
+ if(!['post','reply','pin','read','heart','delete'].includes(e.type)||e.type!=='post'&&!v3Id_(e.target))return false;
+ if(['post','reply'].includes(e.type))return typeof e.text==='string'&&e.text.trim().length>0&&e.text.length<=1000;
+ if(['pin','heart'].includes(e.type))return typeof e.value==='boolean';
+ return true;
+}
+function boardSync_(book,incoming){
+ if(!Array.isArray(incoming)||incoming.length>100||!incoming.every(boardEventValid_)||new Set(incoming.map(e=>e.id)).size!==incoming.length)throw Error('留言同步格式異常，未寫入');
+ let sh=book.getSheetByName(BOARD_SHEET);
+ if(!sh){sh=book.insertSheet(BOARD_SHEET);sh.appendRow(BOARD_HEADERS);sh.setFrozenRows(1)}
+ const values=sh.getDataRange().getValues();
+ if(!v3Same_(values[0].slice(0,BOARD_HEADERS.length),BOARD_HEADERS))throw Error('留言表頭異常，未寫入');
+ const events=[],byId=new Map();
+ for(const row of values.slice(1)){
+  if(row.every(v=>v===''))continue;
+  if(typeof row[5]!=='string'||row[5][0]!=='#')throw Error('留言資料異常，未寫入');
+  const e=JSON.parse(row[5].slice(1));
+  if(!boardEventValid_(e)||![e.id,"'"+e.id].includes(String(row[0]))||byId.has(e.id))throw Error('留言資料 ID 異常，未寫入');
+  events.push(e);byId.set(e.id,e);
+ }
+ const added=[];
+ for(const e of incoming){
+  if(byId.has(e.id)){if(!v3Same_(byId.get(e.id),e))throw Error('留言 ID 衝突，未寫入');continue}
+  if(e.type!=='post'){
+   const target=byId.get(e.target);
+   if(!target||!(e.type==='read'?['post','reply'].includes(target.type):target.type==='post'))throw Error('留言目標不存在，未寫入');
+   if(e.type==='delete'&&e.person!==target.person)throw Error('只能刪除自己的留言');
+  }
+  byId.set(e.id,e);added.push(e);
+ }
+ if(added.length){
+  const row=sh.getLastRow()+1;v3Grow_(sh,row+added.length-1);
+  sh.getRange(row,1,added.length,BOARD_HEADERS.length).setValues(added.map(e=>["'"+e.id,new Date(e.at),e.person,e.type,e.target?"'"+e.target:'','#'+JSON.stringify(e)]));
+  SpreadsheetApp.flush();
+ }
+ return {ok:true,boardApi:1,events:events.concat(added)};
 }

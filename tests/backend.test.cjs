@@ -48,3 +48,23 @@ assert.deepEqual(call('inventoryRead').data,{products:[],units:[]});
 assert.equal(book.getSheetByName('HomeInventory').getRange('B1').getValue(),'#'+JSON.stringify(inventory));
 assert.equal(call('homeRead').data.logs[0].id,'l');
 console.log('PASS: backend migration, original backup, auth, old-version block, two devices, idempotent retry, conflicts, deletes, inventory integrity.');
+
+
+const boardCall=(events=[],secret='test-secret-123456')=>JSON.parse(ctx.doPost({postData:{contents:JSON.stringify({action:'boardSync',events,secret})}}));
+const event=(id,type,fields={})=>({id,type,person:'爸爸',at:'2026-12-27T02:00:00.000Z',...fields});
+const post=event('p1','post',{text:'=HYPERLINK("test")'}),reply=event('r1','reply',{person:'媽媽',target:'p1',text:'好！'}),read=event('read1','read',{person:'媽媽',target:'p1'});
+const snapshot=[call('homeRead'),call('inventoryRead')];
+assert.equal(boardCall([post],'bad').ok,false);
+assert(!sheets.has('V34_家庭留言板'));
+assert.deepEqual(boardCall().events,[]);
+assert.deepEqual(boardCall([post]).events,[post]);
+assert.deepEqual(boardCall([post,reply,read]).events,[post,reply,read]);
+assert.equal(boardCall([event('bad','reply',{target:'missing',text:'bad'})]).ok,false);
+assert.equal(boardCall([{...post,text:'changed'}]).ok,false);
+assert.equal(boardCall([event('bad-delete','delete',{person:'媽媽',target:'p1'})]).ok,false);
+assert.equal(boardCall([event('pin1','pin',{target:'p1',value:true})]).ok,true);
+assert.equal(boardCall([event('heart1','heart',{person:'媽媽',target:'p1',value:true})]).ok,true);
+assert.equal(boardCall([event('delete1','delete',{target:'p1'})]).ok,true);
+assert.equal(boardCall().events.length,6);
+assert.deepEqual([call('homeRead'),call('inventoryRead')],snapshot);
+console.log('PASS: board authenticated, isolated, retry idempotence, reply, read, pin, heart, deletion, invalid target and unchanged legacy data.');

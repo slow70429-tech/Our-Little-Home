@@ -116,7 +116,7 @@ async function syncStock(quiet=false){
  finally {stockBusy=false;stockPersist();stockRefresh();if(retry){clearTimeout(stockTimer);stockTimer=setTimeout(()=>syncStock(true),800)}}
 }
 function stockInit(){stockState=stock.dirty?'等待同步':cfg.url&&cfg.secret?'尚未同步':'本機模式';document.addEventListener('visibilitychange',()=>{if(document.hidden){if(scanStream||scanControls)stopScan();}else if(cfg.url&&cfg.secret)syncStock(true)});window.addEventListener('online',()=>syncStock(true));window.addEventListener('pagehide',stopScan);$('modal').addEventListener('close',()=>{if(!$('modal').open){stopScan();ocrSession++;}});setInterval(()=>{if(!document.hidden&&!$('modal').open&&cfg.url&&cfg.secret)syncStock(true)},30000);if(cfg.url&&cfg.secret)syncStock(true)}
-function syncAll(){syncNow();syncStock()}
+function syncAll(){syncNow();syncStock();boardSync()}
 function stockSetFilter(v){stockFilter=v;render()}
 function stockSetCat(v){stockCat=v;render()}
 function stockSearch(v){stockQuery=v;let el=$('stockResults');if(el)el.innerHTML=stockCards()}
@@ -239,3 +239,4 @@ async function foundCode(raw){
 }
 function expiryCandidates(str){let set=new Set();for(let m of String(str).matchAll(/(?:^|[^\d])(20\d{2}|1\d{2})[\s.\/年-]+(\d{1,2})[\s.\/月-]+(\d{1,2})(?=日|[^\d]|$)/g)){let y=Number(m[1]);if(y<200)y+=1911;let d=y+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0');if(stockDate(d))set.add(d)}for(let m of String(str).matchAll(/\b(20\d{2})(\d{2})(\d{2})\b/g)){let d=m[1]+'-'+m[2]+'-'+m[3];if(stockDate(d))set.add(d)}return [...set]}
 async function readExpiry(input){let file=input.files[0];if(!file)return;let token=++ocrSession,worker;let target=$('ocrResult');if(!target)return;target.textContent='正在載入文字辨識（首次可能較慢）…';try{await loadLocalScript('./vendor/tesseract.min.js');if(token!==ocrSession)return;worker=await Tesseract.createWorker('eng',1,{workerPath:'https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/worker.min.js',corePath:'https://cdn.jsdelivr.net/npm/tesseract.js-core@6.0.0',logger:m=>{if(token===ocrSession&&$('ocrResult')&&m.status==='recognizing text')$('ocrResult').textContent='辨識中 '+Math.round(m.progress*100)+'%'}});if(token!==ocrSession)return;let r=await worker.recognize(file);if(token!==ocrSession||!$('ocrResult'))return;let dates=expiryCandidates(r.data.text);$('ocrResult').innerHTML=dates.length?'請核對包裝上的效期，再點選日期：<div class="line">'+dates.map(d=>`<button type="button" onclick="$('stockExpiry').value='${d}';$('ocrResult').textContent='已選擇 ${d}，請再核對包裝'">${d}</button>`).join('')+'</div>':'沒有辨識到完整日期，請手動輸入。';}catch{if(token===ocrSession&&$('ocrResult'))$('ocrResult').textContent='辨識失敗，請手動選擇日期。'}finally{if(worker)await worker.terminate().catch(()=>{})}}
+
